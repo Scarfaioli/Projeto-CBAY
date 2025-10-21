@@ -7,7 +7,6 @@ public class Reader {
     public Amostra[] readDataSet() {
         Amostra amostras[] = new Amostra[272];
         double input[] = new double[5];
-        double output[] = new double[1];
 
         try {
             FileReader file = new FileReader("ecoli.data");
@@ -16,25 +15,28 @@ public class Reader {
             int amostra = 0;
             while ((line = fr.readLine()) != null) {
                 String[] s = line.split("\\s+");
-               
+                
+                int label = -1;  // Valor padrão inválido
                 for(int i=1; i<s.length; i++){
                     if(i==(s.length-1)){
                         switch(s[i]){
                             case "cp":
-                                output[0] = 0;
+                                label = 0;
                                 break;
                             case "im":
-                                output[0] = 1;
+                                label = 1;
                                 break;
                             case "pp":
-                                output[0] = 2;
+                                label = 2;
                                 break;
+                            default:
+                                throw new IllegalArgumentException("Classe desconhecida: " + s[i] + " na linha " + (amostra+1));
                         }
                     }else{
                         input[i-1] = Double.parseDouble(s[i]);
                     }
                 }
-                amostras[amostra] = new Amostra(input, output);
+                amostras[amostra] = new Amostra(input, label);
                 amostra++;
             }
 
