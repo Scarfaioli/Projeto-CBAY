@@ -1,106 +1,208 @@
-import java.util.Arrays;
+import java.util.*;
 
-/**
- * Main
- */
 public class Main {
+
+    // Configurações padrão: valores de K e seeds para 6 execuções
+    private static final int[] K_VALUES = new int[]{1, 3, 5, 7, 9};
+    private static final long[] SEEDS = new long[]{42L, 43L, 44L, 45L, 46L, 47L};
 
     public static void main(String[] args) {
         Reader rd = new Reader();
-        Amostra[] amostras = rd.readDataSet();
+        Amostra[] dados = rd.readDataSet();
 
-        classificadorBayess(amostras);
+        // Executa os 4 métodos de distância
+        runAllDistances(dados);
     }
 
-    private static void classificadorBayess(Amostra[] amostras) {
-        // cada classe precisa de para cada um dos 5 atributos, 2 valores media[0] e desvio padrao[1]
-        double[][] c1 = new double[5][2];
-        double[][] c2 = new double[5][2];
-        double[][] c3 = new double[5][2];
+    private enum Dist {
+        MANHATTAN, EUCLIDEAN, MINKOWSKI3, MINKOWSKI4
+    }
+
+    private static void runAllDistances(Amostra[] dados) {
+        // Para armazenar a média por K (linhas) e metodo (colunas) para a tabela final
+        double[][] meanByKAndMethod = new double[K_VALUES.length][Dist.values().length];
+
+        for (Dist dist : Dist.values()) {
+            // Tabela por metodo: linhas K, colunas execuções + média
+            double[][] acc = new double[K_VALUES.length][SEEDS.length];
+
+            for (int kIdx = 0; kIdx < K_VALUES.length; kIdx++) {
+                int k = K_VALUES[kIdx];
+                for (int s = 0; s < SEEDS.length; s++) {
+                    long seed = SEEDS[s];
+                    double a = runOneHoldout(dados, dist, k, seed);
+                    acc[kIdx][s] = a;
+                }
+            }
+
+            // imprime a tabela por metodo e calcula médias por linha e média geral
+            double[] rowMeans = new double[K_VALUES.length];
+            double overallSum = 0.0;
+            int overallCount = 0;
+
+            System.out.println();
+            System.out.println("================ Tabela de Acurácia - Método: " + methodName(dist) + " ================");
+            // Cabeçalho
+            System.out.printf(Locale.US, "%8s", "K");
+            for (int i = 0; i < SEEDS.length; i++) {
+                System.out.printf(Locale.US, "%12s", "Exec#" + (i + 1));
+            }
+            System.out.printf(Locale.US, "%12s%n", "Média");
+
+            for (int kIdx = 0; kIdx < K_VALUES.length; kIdx++) {
+                double sum = 0.0;
+                System.out.printf(Locale.US, "%8d", K_VALUES[kIdx]);
+                for (int s = 0; s < SEEDS.length; s++) {
+                    System.out.printf(Locale.US, "%12.2f", acc[kIdx][s] * 100.0);
+                    sum += acc[kIdx][s];
+                    overallSum += acc[kIdx][s];
+                    overallCount++;
+                }
+                rowMeans[kIdx] = sum / SEEDS.length;
+                // guarda na matriz para a tabela final
+                meanByKAndMethod[kIdx][dist.ordinal()] = rowMeans[kIdx];
+                System.out.printf(Locale.US, "%12.2f%n", rowMeans[kIdx] * 100.0);
+            }
+
+            double overallMean = overallSum / overallCount;
+            System.out.println("----------------------------------------------------------------------------");
+            System.out.printf(Locale.US, "%8s", "MÉDIA");
+            for (int i = 0; i < SEEDS.length - 1; i++) System.out.printf(Locale.US, "%12s", "");
+            System.out.printf(Locale.US, "%24.2f%n", overallMean * 100.0);
+        }
+
+        // Tabela final (tipo tabela 4): linhas K e colunas métodos (células = média das 6 execuções)
+        System.out.println();
+        System.out.println("================ Tabela Final (média das 6 execuções) ================");
+        System.out.printf(Locale.US, "%8s", "K");
+        for (Dist dist : Dist.values()) {
+            System.out.printf(Locale.US, "%15s", shortMethodName(dist));
+        }
+        System.out.println();
+        for (int kIdx = 0; kIdx < K_VALUES.length; kIdx++) {
+            System.out.printf(Locale.US, "%8d", K_VALUES[kIdx]);
+            for (int m = 0; m < Dist.values().length; m++) {
+                System.out.printf(Locale.US, "%15.2f", meanByKAndMethod[kIdx][m] * 100.0);
+            }
+            System.out.println();
+        }
+    }
+
+    private static String methodName(Dist d) {
+        switch (d) {
+            case MANHATTAN: return "Distância Manhattan";
+            case EUCLIDEAN: return "Distância Euclidiana";
+            case MINKOWSKI3: return "Distância de Minkowski (p=3)";
+            case MINKOWSKI4: return "Distância de Minkowski (p=4)";
+            default: return d.name();
+        }
+    }
+
+    private static String shortMethodName(Dist d) {
+        switch (d) {
+            case MANHATTAN: return "Manhattan";
+            case EUCLIDEAN: return "Euclid.";
+            case MINKOWSKI3: return "Mink p=3";
+            case MINKOWSKI4: return "Mink p=4";
+            default: return d.name();
+        }
+    }
+
+    // Uma execução de holdout estratificado 80/20 com seed fixa
+    private static double runOneHoldout(Amostra[] dados, Dist dist, int k, long seed) {
+        // Estratificar por label
+        Map<Integer, List<Amostra>> porClasse = new HashMap<>();
+        for (Amostra a : dados) porClasse.computeIfAbsent(a.label, kk -> new ArrayList<>()).add(a);
+
+        List<Amostra> treino = new ArrayList<>();
+        List<Amostra> teste = new ArrayList<>();
+
+        Random rnd = new Random(seed);
+        for (Map.Entry<Integer, List<Amostra>> e : porClasse.entrySet()) {
+            List<Amostra> lst = new ArrayList<>(e.getValue());
+            Collections.shuffle(lst, rnd);
+            int split = (int) Math.round(lst.size() * 0.8);
+            treino.addAll(lst.subList(0, split));
+            teste.addAll(lst.subList(split, lst.size()));
+        }
+
+        // Avaliar
+        int acertos = 0;
+        for (Amostra t : teste) {
+            int yhat = knnPredict(t, treino, dist, k);
+            if (yhat == t.label) acertos++;
+        }
+        return teste.isEmpty() ? 0.0 : (acertos / (double) teste.size());
+    }
+
+    // KNN: voto majoritário com desempate por menor somatório das distâncias e, persistindo, menor rótulo
+    private static int knnPredict(Amostra alvo, List<Amostra> treino, Dist dist, int k) {
+        // Calcula todas as distâncias
+        List<Neighbor> viz = new ArrayList<>(treino.size());
+        for (Amostra a : treino) {
+            double d = distance(alvo.input, a.input, dist);
+            viz.add(new Neighbor(a.label, d));
+        }
+        // Ordena por distância crescente
+        viz.sort(Comparator.comparingDouble(n -> n.dist));
+        int kk = Math.min(k, viz.size());
+        // Conta votos e soma distâncias por classe entre os k primeiros
+        Map<Integer, Integer> votos = new HashMap<>();
+        Map<Integer, Double> somaDist = new HashMap<>();
+        for (int i = 0; i < kk; i++) {
+            Neighbor n = viz.get(i);
+            votos.put(n.label, votos.getOrDefault(n.label, 0) + 1);
+            somaDist.put(n.label, somaDist.getOrDefault(n.label, 0.0) + n.dist);
+        }
+        // Seleciona classe com mais votos; desempata por menor somaDist; depois por menor label
+        int bestLabel = -1; int bestVotos = -1; double bestSoma = Double.POSITIVE_INFINITY;
+        for (Map.Entry<Integer, Integer> e : votos.entrySet()) {
+            int lbl = e.getKey();
+            int v = e.getValue();
+            double s = somaDist.getOrDefault(lbl, Double.POSITIVE_INFINITY);
+            if (v > bestVotos || (v == bestVotos && (s < bestSoma || (s == bestSoma && lbl < bestLabel)))) {
+                bestVotos = v; bestSoma = s; bestLabel = lbl;
+            }
+        }
+        return bestLabel;
+    }
+
+    private static class Neighbor {
+        int label; double dist;
+        Neighbor(int label, double dist) { this.label = label; this.dist = dist; }
+    }
+
+    private static double distance(double[] a, double[] b, Dist d) {
+        switch (d) {
+            case MANHATTAN:
+                return manhattan(a, b);
+            case EUCLIDEAN:
+                return euclidean(a, b);
+            case MINKOWSKI3:
+                return minkowski(a, b, 3);
+            case MINKOWSKI4:
+                return minkowski(a, b, 4);
+            default:
+                return euclidean(a, b);
+        }
+    }
+
+    private static double manhattan(double[] a, double[] b) {
+        double sum = 0.0;
+        for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+        return sum;
+    }
+
+    private static double euclidean(double[] a, double[] b) {
+        double sum = 0.0;
+        for (int i = 0; i < a.length; i++) { double d = a[i] - b[i]; sum += d * d; }
+        return Math.sqrt(sum);
         
-        //calcular média e desvio padrão
-        medSig(c1, Arrays.copyOfRange(amostras, 0, 100));
-        medSig(c2, Arrays.copyOfRange(amostras, 143, 197));
-        medSig(c3, Arrays.copyOfRange(amostras, 220, 256));
-
-        //Verificar o modelo com os demais elementos de teste
-        //elementos classe1
-        int errClas = 0;
-        for (int i = 100; i < 143; i++) {
-            double pc1x = probBayes(amostras[i], c1, 143);
-            double pc2x = probBayes(amostras[i], c2, 77);
-            double pc3x = probBayes(amostras[i], c3, 52);
-            
-            if(pc1x >= pc2x && pc1x >= pc3x && amostras[i].output[0] != 0){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }else if(pc2x >= pc1x && pc2x >= pc3x && amostras[i].output[0] != 1){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }else if(pc3x >= pc1x && pc3x >= pc2x && amostras[i].output[0] != 2){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }
-
-        }
-        //elementos classe2
-        for (int i = 197; i < 220; i++) {
-            double pc1x = probBayes(amostras[i], c1, 143);
-            double pc2x = probBayes(amostras[i], c2, 77);
-            double pc3x = probBayes(amostras[i], c3, 52);
-
-            if(pc1x >= pc2x && pc1x >= pc3x && amostras[i].output[0] != 0){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }else if(pc2x >= pc1x && pc2x >= pc3x && amostras[i].output[0] != 1){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }else if(pc3x >= pc1x && pc3x >= pc2x && amostras[i].output[0] != 2){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }
-        }
-        //elementos classe3
-        for (int i = 256; i < amostras.length; i++) {
-            double pc1x = probBayes(amostras[i], c1, 143);
-            double pc2x = probBayes(amostras[i], c2, 77);
-            double pc3x = probBayes(amostras[i], c3, 52);
-
-            if(pc1x >= pc2x && pc1x >= pc3x && amostras[i].output[0] != 0){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }else if(pc2x >= pc1x && pc2x >= pc3x && amostras[i].output[0] != 1){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }else if(pc3x >= pc1x && pc3x >= pc2x && amostras[i].output[0] != 2){
-                errClas++;
-                System.out.println("Erro de classificação "+errClas);
-            }
-        }
     }
 
-    private static double probBayes(Amostra amostra, double[][] classeX, int qnt) {
-        double pcX = qnt/272f;
-        double pxcX = 1;
-        
-        for (int i = 1; i < classeX.length; i++) {
-            pxcX *= (1/(classeX[i][1]*Math.sqrt(2*Math.PI)))*Math.pow(Math.E,-(Math.pow(amostra.input[i]-classeX[i][0],2)/(2*classeX[i][1])));
-        }
-        return pcX*pxcX;
+    private static double minkowski(double[] a, double[] b, int p) {
+        double sum = 0.0;
+        for (int i = 0; i < a.length; i++) sum += Math.pow(Math.abs(a[i] - b[i]), p);
+        return Math.pow(sum, 1.0 / p);
     }
-
-    private static void medSig(double[][] classeX, Amostra[] amostras) {
-        for (int i = 0; i < classeX.length; i++) {
-            classeX[i][0] = 0;
-            classeX[i][1] = 0;
-            for (int j = 0; j < amostras.length; j++) {
-                classeX[i][0] += (amostras[j].input[i])/amostras.length;
-            }
-            for (int j = 0; j < amostras.length; j++) {
-                classeX[i][1] += Math.pow(amostras[j].input[i]-classeX[i][0], 2)/amostras.length;
-            }
-            classeX[i][1] = Math.sqrt(classeX[i][1]);
-        }
-    }
-
 }
